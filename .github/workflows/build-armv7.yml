@@ -1,0 +1,78 @@
+name: Build armv7 APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-armv7
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Agora at pinned SHA
+        uses: actions/checkout@v4
+        with:
+          repository: newo-ether/Agora
+          ref: c9437bfdfedea42fca3fa4f8993c6fbd42c52a2a
+          submodules: recursive
+
+      - name: Fetch armv7 + root sandbox patch
+        run: curl -fsSL -o /tmp/armv7.patch.b64 https://raw.githubusercontent.com/ac5137143-art/agora-armv7/main/armv7.patch.b64
+
+      - name: Verify and apply patch
+        run: |
+          echo "10988727a047046c3d0be52ff53f0cafa04a19f70f34db5694be498022715120  /tmp/armv7.patch.b64" | sha256sum -c
+          base64 -d /tmp/armv7.patch.b64 | gunzip > /tmp/armv7.patch
+          git apply --check /tmp/armv7.patch
+          git apply --stat /tmp/armv7.patch
+          git apply /tmp/armv7.patch
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools ndk;28.2.13676358"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Fetch sherpa-onnx AAR (contains armeabi-v7a)
+        run: bash ./.github/fetch-sherpa-aar.sh
+
+      - name: Build PRoot runtime (arm64-v8a + armeabi-v7a)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          chmod +x ./build-proot.sh
+          ./build-proot.sh
+
+      - name: Build APK (fdroid debug: armeabi-v7a + x86_64)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleFdroidDebug --max-workers=2
+
+      - name: Verify armeabi-v7a packaging
+        run: |
+          apk_path=$(find app/build/outputs/apk/fdroid/debug -name '*.apk' -print -quit)
+          test -n "$apk_path"
+          unzip -Z1 "$apk_path" > /tmp/apk_entries
+          count=$(grep -c "lib/armeabi-v7a/" /tmp/apk_entries)
+          echo "armeabi-v7a libs in APK: $count"
+          test "$count" -ge 5
+          for library in libproot_exec.so libproot_loader.so libtalloc.so; do
+            grep -Fxq "lib/armeabi-v7a/$library" /tmp/apk_entries || { echo "Missing lib/armeabi-v7a/$library"; exit 1; }
+          done
+          echo OK
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agora-fdroid-debug-armv7
+          path: app/build/outputs/apk/fdroid/debug/*.apk
