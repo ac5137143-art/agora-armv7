@@ -25,15 +25,21 @@ jobs:
           submodules: recursive
 
       - name: Fetch armv7 + root sandbox patch
-        run: curl -fsSL -o /tmp/armv7.patch.b64 https://raw.githubusercontent.com/ac5137143-art/agora-armv7/main/armv7.patch.b64
+        run: |
+          curl -fsSL -o /tmp/armv7.patch.b64 https://raw.githubusercontent.com/ac5137143-art/agora-armv7/main/armv7.patch.b64
+          curl -fsSL -o /tmp/fix-kleidiai.patch.b64 https://raw.githubusercontent.com/ac5137143-art/agora-armv7/main/fix-kleidiai.patch.b64
 
-      - name: Verify and apply patch
+      - name: Verify and apply patches
         run: |
           echo "10988727a047046c3d0be52ff53f0cafa04a19f70f34db5694be498022715120  /tmp/armv7.patch.b64" | sha256sum -c
+          echo "35383390e0a5a58eb2f91db5235a490e6373f5fc834bea9bcf4532703ff64c82  /tmp/fix-kleidiai.patch.b64" | sha256sum -c
           base64 -d /tmp/armv7.patch.b64 | gunzip > /tmp/armv7.patch
+          base64 -d /tmp/fix-kleidiai.patch.b64 | gunzip > /tmp/fix-kleidiai.patch
           git apply --check /tmp/armv7.patch
-          git apply --stat /tmp/armv7.patch
           git apply /tmp/armv7.patch
+          git apply --check /tmp/fix-kleidiai.patch
+          git apply /tmp/fix-kleidiai.patch
+          echo PATCHES-APPLIED
 
       - uses: actions/setup-java@v4
         with:
@@ -86,26 +92,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p /tmp/rep
           if [ -f /tmp/build.log ]; then
-            grep -n -E "^e: |error:|FAILURE:|What went wrong|Execution failed|CMake Error|ninja: build stopped|Exception|Caused by" /tmp/build.log | head -200 > /tmp/rep/errors.txt || true
-            tail -c 40000 /tmp/build.log > /tmp/rep/tail.txt
+            grep -n -E "^e: |error:|FAILURE:|What went wrong|Execution failed|CMake Error|ninja: build stopped|Exception|Caused by" /tmp/build.log | head -200 > /tmp/errors.txt || true
+            tail -c 40000 /tmp/build.log > /tmp/tail.txt
           else
-            echo "build.log not found (failure before build step)" > /tmp/rep/errors.txt
-            : > /tmp/rep/tail.txt
+            echo "build.log not found (failure before build step)" > /tmp/errors.txt
+            : > /tmp/tail.txt
           fi
           {
             echo "Run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_number }}"
             echo '```'
-            cat /tmp/rep/errors.txt
+            cat /tmp/errors.txt
             echo '```'
             echo '<details><summary>Log tail</summary>'
             echo ''
             echo '```'
-            cat /tmp/rep/tail.txt
+            cat /tmp/tail.txt
             echo '```'
             echo '</details>'
-          } > /tmp/rep/issue.md
+          } > /tmp/issue.md
           gh issue create --repo "${{ github.repository }}" \
             --title "Build failed: run ${{ github.run_number }} (sha ${{ github.sha }})" \
-            --body-file /tmp/rep/issue.md || echo "gh issue create failed"
+            --body-file /tmp/issue.md || echo "gh issue create failed"
