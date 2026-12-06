@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: build-armv7
@@ -16,11 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout CI repo (for failure logs)
-        uses: actions/checkout@v4
-        with:
-          path: ci-repo
-
       - name: Checkout Agora at pinned SHA
         uses: actions/checkout@v4
         with:
@@ -85,28 +81,31 @@ jobs:
           path: /tmp/build.log
           if-no-files-found: ignore
 
-      - name: Capture failure log
+      - name: Report failure as issue
         if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p ci-repo/logs
+          mkdir -p /tmp/rep
           if [ -f /tmp/build.log ]; then
-            cp /tmp/build.log ci-repo/logs/last-build.log
-            grep -n -E "^e: |error:|FAILURE:|What went wrong|Execution failed|CMake Error|ninja: build stopped|Exception" /tmp/build.log | head -200 > ci-repo/logs/errors.txt || true
+            grep -n -E "^e: |error:|FAILURE:|What went wrong|Execution failed|CMake Error|ninja: build stopped|Exception|Caused by" /tmp/build.log | head -200 > /tmp/rep/errors.txt || true
+            tail -c 40000 /tmp/build.log > /tmp/rep/tail.txt
           else
-            echo "build.log not found (failure before build step)" > ci-repo/logs/errors.txt
+            echo "build.log not found (failure before build step)" > /tmp/rep/errors.txt
+            : > /tmp/rep/tail.txt
           fi
           {
-            echo "run=${{ github.run_number }} attempt=${{ github.run_attempt }}"
-            echo "sha=${{ github.sha }}"
-            date -u
-          } >> ci-repo/logs/errors.txt
-
-      - name: Push failure log to CI repo
-        if: failure()
-        run: |
-          cd ci-repo
-          git config user.name "ci-bot"
-          git config user.email "ci-bot@users.noreply.github.com"
-          git add -f logs/ || true
-          git commit -m "ci: capture failure log [skip ci]" || exit 0
-          git push
+            echo "Run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_number }}"
+            echo '```'
+            cat /tmp/rep/errors.txt
+            echo '```'
+            echo '<details><summary>Log tail</summary>'
+            echo ''
+            echo '```'
+            cat /tmp/rep/tail.txt
+            echo '```'
+            echo '</details>'
+          } > /tmp/rep/issue.md
+          gh issue create --repo "${{ github.repository }}" \
+            --title "Build failed: run ${{ github.run_number }} (sha ${{ github.sha }})" \
+            --body-file /tmp/rep/issue.md || echo "gh issue create failed"
