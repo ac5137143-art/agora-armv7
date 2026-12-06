@@ -92,6 +92,21 @@ jobs:
           name: agora-fdroid-debug-armv7
           path: app/build/outputs/apk/fdroid/debug/*.apk
 
+      - name: Publish APK to releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk_path=$(find app/build/outputs/apk/fdroid/debug -name '*.apk' -print -quit)
+          cp "$apk_path" /tmp/agora-armv7-debug.apk
+          ls -l /tmp/agora-armv7-debug.apk
+          sha256sum /tmp/agora-armv7-debug.apk
+          gh release view armv7-debug --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create armv7-debug --repo "${{ github.repository }}" \
+              --title "Agora armv7 debug" \
+              --notes "armeabi-v7a + x86_64 debug build, root/Termux sandbox, run ${{ github.run_number }}"
+          gh release upload armv7-debug /tmp/agora-armv7-debug.apk \
+            --repo "${{ github.repository }}" --clobber
+
       - name: Report failure as issue
         if: failure()
         env:
