@@ -54,7 +54,7 @@ jobs:
           chmod +x ./build-proot.sh
           ./build-proot.sh
 
-      - name: Build APK (fdroid debug: armeabi-v7a + x86_64)
+      - name: "Build APK (fdroid debug: armeabi-v7a + x86_64)"
         run: |
           chmod +x ./gradlew
           ./gradlew assembleFdroidDebug --max-workers=2
