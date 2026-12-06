@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-armv7
@@ -16,6 +16,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      - name: Checkout CI repo (for failure logs)
+        uses: actions/checkout@v4
+        with:
+          path: ci-repo
+
       - name: Checkout Agora at pinned SHA
         uses: actions/checkout@v4
         with:
@@ -57,7 +62,8 @@ jobs:
       - name: "Build APK (fdroid debug: armeabi-v7a + x86_64)"
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleFdroidDebug --max-workers=2
+          set -o pipefail
+          ./gradlew assembleFdroidDebug --max-workers=2 2>&1 | tee /tmp/build.log
 
       - name: Verify armeabi-v7a packaging
         run: |
@@ -73,6 +79,34 @@ jobs:
           echo OK
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: agora-fdroid-debug-armv7
-          path: app/build/outputs/apk/fdroid/debug/*.apk
+          name: build-log
+          path: /tmp/build.log
+          if-no-files-found: ignore
+
+      - name: Capture failure log
+        if: failure()
+        run: |
+          mkdir -p ci-repo/logs
+          if [ -f /tmp/build.log ]; then
+            cp /tmp/build.log ci-repo/logs/last-build.log
+            grep -n -E "^e: |error:|FAILURE:|What went wrong|Execution failed|CMake Error|ninja: build stopped|Exception" /tmp/build.log | head -200 > ci-repo/logs/errors.txt || true
+          else
+            echo "build.log not found (failure before build step)" > ci-repo/logs/errors.txt
+          fi
+          {
+            echo "run=${{ github.run_number }} attempt=${{ github.run_attempt }}"
+            echo "sha=${{ github.sha }}"
+            date -u
+          } >> ci-repo/logs/errors.txt
+
+      - name: Push failure log to CI repo
+        if: failure()
+        run: |
+          cd ci-repo
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git add -f logs/ || true
+          git commit -m "ci: capture failure log [skip ci]" || exit 0
+          git push
